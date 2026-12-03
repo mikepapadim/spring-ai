@@ -317,7 +317,15 @@ public final class JitLlmChatModel implements ChatModel, AutoCloseable {
 			// conversation again. The engine reuses the encoded prefix when one request
 			// extends the last.
 			this.session.reset();
-			GenerationResult result = this.session.generate(request.build());
+			GenerationResult result;
+			try {
+				result = this.session.generate(request.build());
+			}
+			catch (InsufficientDeviceMemoryException ex) {
+				// On the GPU the engine builds the execution plan, and allocates most of
+				// the device memory, on the first request.
+				throw new IllegalStateException(Builder.doesNotFit(this.modelName, ex.plan(), ex.getMessage()), ex);
+			}
 			switch (result.finishReason()) {
 				case MAX_TOKENS ->
 					logger.warn("Generation stopped after reaching maxTokens ({}), so the response is truncated",
@@ -608,9 +616,7 @@ public final class JitLlmChatModel implements ChatModel, AutoCloseable {
 				options.backend(BackendId.CPU);
 			}
 			ModelOptions modelOptions = options.build();
-			if (this.onGpu) {
-				preflight(modelFile, modelOptions);
-			}
+			MemoryPlan predicted = this.onGpu ? preflight(modelFile, modelOptions) : null;
 			LocalModel loaded;
 			try {
 				loaded = LocalModels.load(modelFile, modelOptions);
@@ -619,7 +625,9 @@ public final class JitLlmChatModel implements ChatModel, AutoCloseable {
 				throw new UncheckedIOException("Failed to load the model from " + modelFile, ex);
 			}
 			catch (InsufficientDeviceMemoryException ex) {
-				throw new IllegalStateException(doesNotFit(modelFile, ex.plan()), ex);
+				MemoryPlan plan = (ex.plan() != null) ? ex.plan() : predicted;
+				throw new IllegalStateException(
+						doesNotFit(String.valueOf(modelFile.getFileName()), plan, ex.getMessage()), ex);
 			}
 			if (!(loaded instanceof TextGenerationModel textModel)) {
 				loaded.close();
@@ -632,33 +640,37 @@ public final class JitLlmChatModel implements ChatModel, AutoCloseable {
 		}
 
 		/**
-		 * Reports the predicted device memory before loading. The engine itself refuses a
-		 * load that a reliable prediction says cannot fit; a prediction that is only an
-		 * upper bound is reported here instead.
+		 * Reports the predicted device memory before loading. The prediction refuses
+		 * nothing: a configuration that does not fit fails while allocating, with an
+		 * {@link InsufficientDeviceMemoryException}.
+		 * @return the prediction, or {@code null} when there is none
 		 */
-		private static void preflight(Path modelFile, ModelOptions options) {
+		private static @Nullable MemoryPlan preflight(Path modelFile, ModelOptions options) {
 			MemoryPlan plan;
 			try {
 				plan = LocalModels.preflight(modelFile, options);
 			}
 			catch (IOException | RuntimeException ex) {
 				logger.debug("No device memory prediction for {}", modelFile, ex);
-				return;
+				return null;
 			}
 			logger.info("{}", plan.describe());
-			if (!plan.fitsConfiguredBudget() && plan.confidence() == MemoryPlan.Confidence.CONSERVATIVE) {
+			if (!plan.fitsConfiguredBudget()) {
 				logger.warn(
 						"{} may not fit the device memory budget (-Dtornado.device.memory): up to {} MiB "
 								+ "predicted, {} MiB configured",
 						modelFile.getFileName(), mib(plan.predictedBudgetBytes()), mib(plan.configuredBudgetBytes()));
 			}
+			return plan;
 		}
 
-		static String doesNotFit(Path modelFile, MemoryPlan plan) {
-			return modelFile.getFileName() + " does not fit the device memory budget: "
-					+ mib(plan.predictedBudgetBytes()) + " MiB predicted, " + mib(plan.configuredBudgetBytes())
-					+ " MiB configured. Raise -Dtornado.device.memory, lower the context length, or use a smaller"
-					+ " or more quantized model.\n" + plan.describe();
+		static String doesNotFit(String modelName, @Nullable MemoryPlan plan, @Nullable String cause) {
+			String prediction = (plan != null) ? ": " + mib(plan.predictedBudgetBytes()) + " MiB predicted, "
+					+ mib(plan.configuredBudgetBytes()) + " MiB configured" : "";
+			return modelName + " does not fit the device memory budget" + prediction
+					+ ". Raise -Dtornado.device.memory, lower the context length, or use a smaller"
+					+ " or more quantized model." + ((cause != null) ? "\n" + cause : "")
+					+ ((plan != null) ? "\n" + plan.describe() : "");
 		}
 
 		private static long mib(long bytes) {

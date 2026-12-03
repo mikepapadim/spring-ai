@@ -27,7 +27,7 @@ On JDK 21, replace the former with the latter and run with `--enable-preview`:
 <dependency>
     <groupId>io.github.beehive-lab</groupId>
     <artifactId>jitllm</artifactId>
-    <version>1.0.2-jdk21</version>
+    <version>3.1.0-jdk21</version>
 </dependency>
 ----
 
@@ -39,7 +39,7 @@ Its CPU path still uses TornadoVM's array types, so to run on the CPU without th
 <dependency>
     <groupId>io.github.beehive-lab</groupId>
     <artifactId>tornado-api</artifactId>
-    <version>7.0.1-jdk22plus</version> <!-- 7.0.1-jdk21 on JDK 21 -->
+    <version>8.2.0-jdk22plus</version> <!-- 8.2.0-jdk21 on JDK 21 -->
     <scope>runtime</scope>
 </dependency>
 ----
@@ -160,8 +160,8 @@ tornado --jvm="-Duse.tornadovm=true --add-modules jdk.incubator.vector -Dtornado
 
 with `spring.ai.jitllm.chat.on-gpu=true`. Response metadata reports `on-gpu` and the prompt and generated token rates.
 
-Before loading on the GPU, the model's device memory is predicted from its metadata and logged, and compared with TornadoVM's budget, `-Dtornado.device.memory`.
-A model that is predicted not to fit is refused at startup with the prediction and what to change (a larger budget, a shorter context, or a smaller or more quantized model), rather than failing part-way through allocation.
+Before loading on the GPU, the model's device memory is predicted from its metadata and logged, and compared with TornadoVM's budget, `-Dtornado.device.memory`; a predicted overrun is logged as a warning.
+A model that runs out of device memory fails with an `IllegalStateException` that names what to change (a larger budget, a shorter context, or a smaller or more quantized model): at startup, or on the first request on backends that build the execution plan then.
 
 NOTE: Load one GPU model per JVM. Closing a GPU model resets TornadoVM state that another GPU model in the same JVM still uses.
 

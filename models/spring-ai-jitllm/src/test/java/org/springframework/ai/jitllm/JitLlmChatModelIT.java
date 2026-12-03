@@ -36,7 +36,6 @@ import org.springframework.ai.tool.annotation.Tool;
 import org.springframework.ai.tool.annotation.ToolParam;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 /**
  * Runs {@link JitLlmChatModel} against a real GGUF model. Set {@code MODEL} to the model
@@ -142,29 +141,6 @@ class JitLlmChatModelIT {
 				.getMetadata()
 				.getOrDefault(JitLlmChatModel.THINKING_METADATA_KEY, ""))).isBlank();
 			assertThat(response.getMetadata().getUsage().getCompletionTokens()).isLessThan(20);
-		}
-	}
-
-	@Test
-	void aModelThatDoesNotFitTheDeviceBudgetIsRefusedBeforeLoading() {
-		Assumptions.assumeTrue(Boolean.getBoolean("use.tornadovm"), "needs a GPU");
-		String budget = System.getProperty("tornado.device.memory");
-		System.setProperty("tornado.device.memory", "64MB");
-		try {
-			assertThatIllegalStateException()
-				.isThrownBy(() -> JitLlmChatModel.builder()
-					.modelPath(Path.of(Objects.requireNonNull(System.getenv("MODEL"))))
-					.onGpu(true)
-					.build())
-				.withMessageContaining("does not fit the device memory budget");
-		}
-		finally {
-			if (budget != null) {
-				System.setProperty("tornado.device.memory", budget);
-			}
-			else {
-				System.clearProperty("tornado.device.memory");
-			}
 		}
 	}
 

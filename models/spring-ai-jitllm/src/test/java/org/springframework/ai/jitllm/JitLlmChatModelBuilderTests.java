@@ -49,10 +49,20 @@ class JitLlmChatModelBuilderTests {
 				List.of(new MemoryComponent("layer weights", BufferClass.WEIGHTS_PER_LAYER, 6L << 30, 1, 0)), 4L << 30,
 				MemoryPlan.Confidence.EXACT, "test");
 
-		assertThat(JitLlmChatModel.Builder.doesNotFit(Path.of("/models/big.gguf"), plan))
+		assertThat(JitLlmChatModel.Builder.doesNotFit("big.gguf", plan, "allocation failed"))
 			.startsWith("big.gguf does not fit the device memory budget: 6144 MiB predicted, 4096 MiB configured")
 			.contains("-Dtornado.device.memory")
+			.contains("allocation failed")
 			.contains("layer weights");
+	}
+
+	@Test
+	void anOutOfMemoryLoadWithoutAPlanIsReportedWithTheEngineMessage() {
+		assertThat(JitLlmChatModel.Builder.doesNotFit("big.gguf", null,
+				"GPUL-MEM-001: device memory ran out while building the execution plan"))
+			.startsWith("big.gguf does not fit the device memory budget.")
+			.contains("-Dtornado.device.memory")
+			.contains("GPUL-MEM-001");
 	}
 
 }
